@@ -40,7 +40,8 @@ struct ConnectView: View {
         }
         .onAppear { usbBrowser.start() }
         .onDisappear {
-            usbBrowser.stop()
+            // Keep the USB browser running: stopping it tells ImageCaptureCore to drop its
+            // devices, which disconnects a camera we just connected to.
             bluetooth.stopScan()
         }
     }
