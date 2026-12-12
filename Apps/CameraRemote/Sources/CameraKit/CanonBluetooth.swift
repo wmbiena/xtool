@@ -23,6 +23,13 @@ public enum CanonBLE {
     }
 
     static let pairedDefaultsKey = "CanonBLEPairedPeripherals"
+
+    /// Canon cameras advertise either the remote service or a name such as "EOS R6".
+    public static func isCanonCamera(name: String?, services: [CBUUID]) -> Bool {
+        if services.contains(service) { return true }
+        guard let name = name?.lowercased() else { return false }
+        return name.hasPrefix("eos") || name.contains("canon")
+    }
 }
 
 /// Scans for, pairs with and talks to Canon cameras over Bluetooth LE.
@@ -88,7 +95,9 @@ public final class CanonBluetoothLink {
         for peripheral in central.retrievePeripherals(withIdentifiers: Array(pairedIDs)) {
             remember(peripheral)
         }
-        central.scanForPeripherals(withServices: [CanonBLE.service])
+        // Not every EOS body lists the remote service in its advertisement, so scan
+        // everything and keep what looks like a Canon camera (see `isCanonCamera`).
+        central.scanForPeripherals(withServices: nil)
     }
 
     private func remember(_ peripheral: CBPeripheral, advertisedName: String? = nil) {
@@ -287,7 +296,9 @@ private final class BluetoothDelegateProxy: NSObject, CBCentralManagerDelegate, 
         advertisementData: [String: Any],
         rssi RSSI: NSNumber
     ) {
-        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        guard CanonBLE.isCanonCamera(name: name, services: services) else { return }
         let box = UncheckedBox(value: peripheral)
         MainActor.assumeIsolated { owner?.discovered(box.value, name: name) }
     }

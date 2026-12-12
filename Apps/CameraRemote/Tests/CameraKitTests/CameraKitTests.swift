@@ -126,3 +126,12 @@ struct CCAPITests {
         #expect([UInt8](CanonBLE.pairingPayload(name: "Remote")) == [0x03] + Array("Remote".utf8))
     }
 }
+
+struct CanonBLEDetectionTests {
+    @Test func recognisesCanonCameras() {
+        #expect(CanonBLE.isCanonCamera(name: "EOS R6", services: []))
+        #expect(CanonBLE.isCanonCamera(name: nil, services: [CanonBLE.service]))
+        #expect(!CanonBLE.isCanonCamera(name: "AirPods", services: []))
+        #expect(!CanonBLE.isCanonCamera(name: nil, services: []))
+    }
+}
