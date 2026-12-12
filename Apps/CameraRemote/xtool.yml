@@ -1,0 +1,4 @@
+version: 1
+bundleID: se.wmbiena.CameraRemote
+product: CameraRemote
+infoPath: Resources/Info.plist
