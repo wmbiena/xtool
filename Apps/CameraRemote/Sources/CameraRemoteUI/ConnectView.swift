@@ -33,6 +33,11 @@ struct ConnectView: View {
                 wifiSection
                 usbSection
                 bluetoothSection
+                Section {
+                    Text("Camera Remote \(AppVersion.label)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             .formStyle(.grouped)
             .disabled(connectingName != nil)
@@ -160,4 +165,9 @@ struct ConnectView: View {
             )
         }
     }
+}
+
+/// Shown on the connect screen so it's easy to tell which build is installed.
+enum AppVersion {
+    static let label = "build 3 (USB connection fix)"
 }
