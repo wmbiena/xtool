@@ -146,8 +146,10 @@ public final class CanonUSBCamera: RemoteCamera {
 
     public func takePicture(autofocus: Bool) async throws {
         do {
+            // Hold the button long enough for AF to lock and the shutter to fire:
+            // releasing too early (e.g. after 150 ms) cancels the shot on mirrorless bodies.
             try await send(PTP.Operation.eosRemoteReleaseOn, [3, autofocus ? 0 : 1])
-            try await Task.sleep(for: .milliseconds(150))
+            try await Task.sleep(for: .milliseconds(autofocus ? 1200 : 400))
             try await send(PTP.Operation.eosRemoteReleaseOff, [3])
         } catch let error as PTP.ResponseError where error.code == PTP.Response.operationNotSupported {
             // Pre-2012 bodies only have the one-shot release.
