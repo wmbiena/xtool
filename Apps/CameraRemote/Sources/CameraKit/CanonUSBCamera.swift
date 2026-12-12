@@ -350,7 +350,7 @@ public final class USBCameraBrowser {
         isBrowsing = true
         #if os(iOS)
         // iOS asks the user before an app may control a camera. @Sendable: called off the main queue.
-        browser.requestControlAuthorization { @Sendable status in
+        browser.requestControlAuthorization { @Sendable [weak self] status in
             let granted = status == .authorized
             Task { @MainActor [weak self] in
                 guard let self else { return }
