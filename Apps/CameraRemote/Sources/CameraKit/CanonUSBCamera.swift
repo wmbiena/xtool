@@ -20,7 +20,9 @@ public final class CanonUSBCamera: RemoteCamera {
     private var currentValues: [UInt32: UInt32] = [:]
     private var availableValues: [UInt32: [UInt32]] = [:]
     private var files: [String: ICCameraFile] = [:]
+    private var ptpObjects: [String: UInt32] = [:]
     private var fileData: [String: Data] = [:]
+    private var fileDataOrder: [String] = []
     private var catalogComplete = false
     private var commandBusy = false
     private var commandWaiters: [CheckedContinuation<Void, Never>] = []
@@ -133,6 +135,11 @@ public final class CanonUSBCamera: RemoteCamera {
             case let .availableListChanged(code, values):
                 availableValues[code] = values
                 changed.insert(code)
+            case let .objectAdded(handle, filename):
+                let id = "ptp:\(handle)"
+                guard ptpObjects[id] == nil else { continue }
+                ptpObjects[id] = handle
+                continuation.yield(.imageAdded(CameraImageRef(id: id, filename: filename)))
             }
         }
         for code in changed {
@@ -259,6 +266,11 @@ public final class CanonUSBCamera: RemoteCamera {
 
     public func fetchImage(_ image: CameraImageRef, size: ImageSize) async throws -> Data {
         if let cached = fileData[image.id] { return cached }
+        if let handle = ptpObjects[image.id] {
+            let data = try await send(PTP.Operation.getObject, [handle])
+            remember(data, for: image.id)
+            return data
+        }
         guard let file = files[image.id] else { throw CameraError("That picture is no longer on the camera.") }
         let data: Data = try await withCheckedThrowingContinuation { continuation in
             // @Sendable: ImageCaptureCore calls this on a background queue, so it must not be main-actor isolated.
@@ -270,8 +282,18 @@ public final class CanonUSBCamera: RemoteCamera {
                 }
             }
         }
-        fileData[image.id] = data
+        remember(data, for: image.id)
         return data
+    }
+
+    /// Full-size files are 10-30 MB each; keep only the last few in memory.
+    private func remember(_ data: Data, for id: String) {
+        fileData[id] = data
+        fileDataOrder.removeAll { $0 == id }
+        fileDataOrder.append(id)
+        while fileDataOrder.count > 6 {
+            fileData[fileDataOrder.removeFirst()] = nil
+        }
     }
 
     // MARK: PTP transport

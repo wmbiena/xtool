@@ -135,3 +135,20 @@ struct CanonBLEDetectionTests {
         #expect(!CanonBLE.isCanonCamera(name: nil, services: []))
     }
 }
+
+struct EOSObjectAddedTests {
+    @Test func parsesNewFile() {
+        var record = Data()
+        let name = Array("IMG_0042.JPG".utf8) + [0]
+        let size = 8 + 4 * 7 + name.count
+        record.appendLE(UInt32(size)); record.appendLE(UInt32(0xC181))
+        record.appendLE(UInt32(0x9000_0042))  // object handle
+        record.appendLE(UInt32(0x0001_0001))  // storage
+        record.appendLE(UInt32(0x3801))       // format: JPEG
+        record.appendLE(UInt32(0)); record.appendLE(UInt32(8_000_000))
+        record.appendLE(UInt32(0x9000_0001)); record.appendLE(UInt32(0))
+        record.append(contentsOf: name)
+        record.appendLE(UInt32(8)); record.appendLE(UInt32(0))
+        #expect(PTP.parseEOSEvents(record) == [.objectAdded(handle: 0x9000_0042, filename: "IMG_0042.JPG")])
+    }
+}

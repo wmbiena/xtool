@@ -56,6 +56,8 @@ public final class SessionModel {
     public private(set) var isRecording = false
     public private(set) var shots: [Shot] = []
     public var autoSaveToLibrary = false
+    /// RAW files (CR3/CR2) are skipped unless the photographer asks for them; JPEGs always come through.
+    public var includeRawFiles = false
 
     // Automation
     public var intervalometer = IntervalometerSettings()
@@ -67,6 +69,7 @@ public final class SessionModel {
     @ObservationIgnored private var liveViewTask: Task<Void, Never>?
     @ObservationIgnored private var automationTask: Task<Void, Never>?
     @ObservationIgnored private var imageCache: [String: Data] = [:]
+    @ObservationIgnored private var imageCacheOrder: [String] = []
     @ObservationIgnored private let library = PhotoLibrary()
 
     public init() {}
@@ -130,7 +133,8 @@ public final class SessionModel {
             }
             properties[property] = merged
         case let .imageAdded(ref):
-            guard !shots.contains(where: { $0.id == ref.id }) else { return }
+            if ref.isRaw && !includeRawFiles { return }
+            guard !shots.contains(where: { $0.id == ref.id || $0.ref.filename == ref.filename }) else { return }
             shots.insert(Shot(id: ref.id, ref: ref, capturedAt: Date()), at: 0)
             Task { await loadThumbnail(for: ref) }
         case let .battery(level):
@@ -290,6 +294,10 @@ public final class SessionModel {
         if let cached = imageCache[key] { return cached }
         let data = try await camera.fetchImage(ref, size: size)
         imageCache[key] = data
+        imageCacheOrder.append(key)
+        while imageCacheOrder.count > 8 {
+            imageCache[imageCacheOrder.removeFirst()] = nil
+        }
         return data
     }
 

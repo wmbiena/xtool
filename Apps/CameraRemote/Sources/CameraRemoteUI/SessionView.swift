@@ -96,6 +96,7 @@ struct SessionView: View {
                 }
                 if model.capabilities.contains(.imageTransfer) {
                     Toggle("Save new pictures automatically", isOn: $model.autoSaveToLibrary)
+                    Toggle("Include RAW files", isOn: $model.includeRawFiles)
                 }
             }
         }

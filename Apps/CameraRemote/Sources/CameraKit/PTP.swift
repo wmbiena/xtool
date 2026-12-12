@@ -4,6 +4,7 @@ import Foundation
 public enum PTP {
     public enum Operation {
         public static let getDeviceInfo: UInt16 = 0x1001
+        public static let getObject: UInt16 = 0x1009
         // Canon EOS vendor operations
         public static let eosSetDevicePropValueEx: UInt16 = 0x9110
         public static let eosRemoteRelease: UInt16 = 0x910F
@@ -41,6 +42,8 @@ public enum PTP {
     public enum EOSEventType {
         public static let propertyChanged: UInt32 = 0xC189
         public static let availableListChanged: UInt32 = 0xC18A
+        public static let objectAddedEx: UInt32 = 0xC181
+        public static let objectAddedEx64: UInt32 = 0xC1A7
     }
 
     public struct ResponseError: LocalizedError, Sendable, Equatable {
@@ -117,6 +120,8 @@ public enum PTP {
     public enum EOSEvent: Sendable, Equatable {
         case propertyChanged(property: UInt32, value: UInt32)
         case availableListChanged(property: UInt32, values: [UInt32])
+        /// A new file on the card (a shot taken from the app or with the camera's own button).
+        case objectAdded(handle: UInt32, filename: String)
     }
 
     /// Parses the record list returned by EOS GetEvent (0x9116).
@@ -145,12 +150,42 @@ public enum PTP {
                     }
                     events.append(.availableListChanged(property: property, values: values))
                 }
+            case EOSEventType.objectAddedEx, EOSEventType.objectAddedEx64:
+                if let handle = bytes.u32(at: offset + 8),
+                   let name = filename(in: bytes[(offset + 12)..<(offset + size)]) {
+                    events.append(.objectAdded(handle: handle, filename: name))
+                }
             default:
                 break
             }
             offset += size
         }
         return events
+    }
+
+    /// The file name inside an ObjectAdded record. Its offset differs between EOS generations,
+    /// so look for the NUL-terminated "NAME.EXT" string instead of trusting a fixed position.
+    static func filename(in record: ArraySlice<UInt8>) -> String? {
+        var run: [UInt8] = []
+        for byte in record {
+            if byte >= 0x21 && byte <= 0x7E {
+                run.append(byte)
+                continue
+            }
+            if let name = plausibleFilename(run) { return name }
+            run.removeAll()
+        }
+        return plausibleFilename(run)
+    }
+
+    private static func plausibleFilename(_ bytes: [UInt8]) -> String? {
+        guard bytes.count >= 5, let name = String(bytes: bytes, encoding: .ascii),
+              let dot = name.lastIndex(of: ".") else { return nil }
+        let ext = name[name.index(after: dot)...]
+        guard (3...4).contains(ext.count), ext.allSatisfy(\.isLetterOrNumberASCII) else {
+            return nil
+        }
+        return name
     }
 
     /// Pulls the JPEG out of EOS GetViewFinderData (0x9153).
@@ -201,5 +236,11 @@ extension [UInt8] {
             | UInt32(self[offset + 1]) << 8
             | UInt32(self[offset + 2]) << 16
             | UInt32(self[offset + 3]) << 24
+    }
+}
+
+extension Character {
+    fileprivate var isLetterOrNumberASCII: Bool {
+        isASCII && (isLetter || isNumber)
     }
 }
