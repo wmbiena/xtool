@@ -51,8 +51,14 @@ public final class CanonUSBCamera: RemoteCamera {
         pollTask = nil
         await stopLiveView()
         _ = try? await send(PTP.Operation.eosSetRemoteMode, [0])
-        device.requestCloseSession()
+        requestCloseSession()
         continuation.finish()
+    }
+
+    /// Fire-and-forget close (the delegate gets `didCloseSessionWithError`). Kept in a synchronous
+    /// function: in async code Swift picks the `async throws` overload, `requestCloseSession(options:)`.
+    private func requestCloseSession() {
+        device.requestCloseSession()
     }
 
     fileprivate func sessionOpened(error: String?) {
@@ -217,7 +223,8 @@ public final class CanonUSBCamera: RemoteCamera {
         if let cached = fileData[image.id] { return cached }
         guard let file = files[image.id] else { throw CameraError("That picture is no longer on the camera.") }
         let data: Data = try await withCheckedThrowingContinuation { continuation in
-            file.requestReadData(atOffset: 0, length: file.fileSize) { data, error in
+            // @Sendable: ImageCaptureCore calls this on a background queue, so it must not be main-actor isolated.
+            file.requestReadData(atOffset: 0, length: file.fileSize) { @Sendable data, error in
                 if let data {
                     continuation.resume(returning: data)
                 } else {
@@ -236,7 +243,8 @@ public final class CanonUSBCamera: RemoteCamera {
         transactionID &+= 1
         let command = PTP.command(code: code, transactionID: transactionID, params: params)
         let (first, second): (Data, Data) = try await withCheckedThrowingContinuation { continuation in
-            device.requestSendPTPCommand(command, outData: outData) { data, response, error in
+            // @Sendable: the completion can arrive on any queue (see requestReadData above).
+            device.requestSendPTPCommand(command, outData: outData) { @Sendable data, response, error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
@@ -340,7 +348,9 @@ public final class USBCameraBrowser {
     public func start() {
         guard !isBrowsing else { return }
         isBrowsing = true
-        browser.requestControlAuthorization { status in
+        #if os(iOS)
+        // iOS asks the user before an app may control a camera. @Sendable: called off the main queue.
+        browser.requestControlAuthorization { @Sendable status in
             let granted = status == .authorized
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -348,6 +358,10 @@ public final class USBCameraBrowser {
                 if granted { self.browser.start() }
             }
         }
+        #else
+        // macOS has no control-authorization prompt (the API is iOS-only).
+        browser.start()
+        #endif
     }
 
     public func stop() {
