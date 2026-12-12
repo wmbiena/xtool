@@ -40,6 +40,11 @@ public final class CanonUSBCamera: RemoteCamera {
         }
         try await send(PTP.Operation.eosSetRemoteMode, [1])
         try await send(PTP.Operation.eosSetEventMode, [1])
+        // Read the initial property values, then make sure pictures are saved to the card.
+        if let initial = try? await send(PTP.Operation.eosGetEvent) {
+            handle(PTP.parseEOSEvents(initial))
+        }
+        await ensureCaptureToCard()
         pollTask = Task { [weak self] in
             await self?.pollEvents()
         }
@@ -59,6 +64,18 @@ public final class CanonUSBCamera: RemoteCamera {
     /// function: in async code Swift picks the `async throws` overload, `requestCloseSession(options:)`.
     private func requestCloseSession() {
         device.requestCloseSession()
+    }
+
+    /// Capture destination 4 means "send to computer", which makes the camera wait for a host
+    /// that never takes the file. Like libgphoto2, choose the first allowed value that isn't 4.
+    private func ensureCaptureToCard() async {
+        let code = PTP.EOSProperty.captureDestination
+        let allowed = availableValues[code] ?? []
+        let card = allowed.first { $0 != 4 } ?? 1
+        if currentValues[code] != card {
+            _ = try? await setEOSProperty(code, card)
+            currentValues[code] = card
+        }
     }
 
     fileprivate func sessionOpened(error: String?) {
@@ -146,11 +163,20 @@ public final class CanonUSBCamera: RemoteCamera {
 
     public func takePicture(autofocus: Bool) async throws {
         do {
-            // Hold the button long enough for AF to lock and the shutter to fire:
-            // releasing too early (e.g. after 150 ms) cancels the shot on mirrorless bodies.
-            try await send(PTP.Operation.eosRemoteReleaseOn, [3, autofocus ? 0 : 1])
-            try await Task.sleep(for: .milliseconds(autofocus ? 1200 : 400))
-            try await send(PTP.Operation.eosRemoteReleaseOff, [3])
+            // libgphoto2's sequence for EOS DSLR and R bodies: half-press (returns once AF is done),
+            // full press, then release in reverse order.
+            let noAF: UInt32 = autofocus ? 0 : 1
+            try await send(PTP.Operation.eosRemoteReleaseOn, [1, noAF])
+            try await Task.sleep(for: .milliseconds(autofocus ? 300 : 50))
+            do {
+                try await send(PTP.Operation.eosRemoteReleaseOn, [2, noAF])
+                try await Task.sleep(for: .milliseconds(250))
+                try await send(PTP.Operation.eosRemoteReleaseOff, [2])
+            } catch {
+                _ = try? await send(PTP.Operation.eosRemoteReleaseOff, [1])
+                throw error
+            }
+            try await send(PTP.Operation.eosRemoteReleaseOff, [1])
         } catch let error as PTP.ResponseError where error.code == PTP.Response.operationNotSupported {
             // Pre-2012 bodies only have the one-shot release.
             try await send(PTP.Operation.eosRemoteRelease)
@@ -162,9 +188,10 @@ public final class CanonUSBCamera: RemoteCamera {
         case .halfPress:
             try await send(PTP.Operation.eosRemoteReleaseOn, [1, 0])
         case .fullPress:
-            try await send(PTP.Operation.eosRemoteReleaseOn, [3, 0])
+            try await send(PTP.Operation.eosRemoteReleaseOn, [1, 0])
+            try await send(PTP.Operation.eosRemoteReleaseOn, [2, 0])
         case .release:
-            _ = try? await send(PTP.Operation.eosRemoteReleaseOff, [3])
+            _ = try? await send(PTP.Operation.eosRemoteReleaseOff, [2])
             try await send(PTP.Operation.eosRemoteReleaseOff, [1])
         }
     }
