@@ -5,6 +5,7 @@ struct SessionView: View {
     @Bindable var model: SessionModel
     @State private var showShots = false
     @State private var showAutomation = false
+    @State private var activeDial: CameraProperty?
 
     var body: some View {
         NavigationStack {
@@ -14,12 +15,13 @@ struct SessionView: View {
                     HStack(spacing: 0) {
                         VStack(spacing: 0) {
                             LiveViewPanel(model: model)
+                            dial
                             ShotStrip(model: model)
                         }
                         Divider()
                         VStack(spacing: 0) {
                             ScrollView {
-                                ExposureControls(model: model, layout: .vertical)
+                                ExposureControls(model: model, layout: .vertical, activeDial: $activeDial)
                                     .padding()
                             }
                             Divider()
@@ -31,8 +33,9 @@ struct SessionView: View {
                 } else {
                     VStack(spacing: 0) {
                         LiveViewPanel(model: model)
+                        dial
                         ScrollView(.horizontal, showsIndicators: false) {
-                            ExposureControls(model: model, layout: .horizontal)
+                            ExposureControls(model: model, layout: .horizontal, activeDial: $activeDial)
                                 .padding(.horizontal)
                                 .padding(.vertical, 8)
                         }
@@ -54,6 +57,15 @@ struct SessionView: View {
             .sheet(isPresented: $showAutomation) {
                 AutomationView(model: model)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var dial: some View {
+        if let property = activeDial {
+            PropertyDial(model: model, property: property, activeDial: $activeDial)
+                .id(property)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -221,6 +233,7 @@ struct ExposureControls: View {
 
     var model: SessionModel
     var layout: Layout
+    @Binding var activeDial: CameraProperty?
 
     private var visible: [CameraProperty] {
         CameraProperty.allCases.filter { model.properties[$0]?.value != nil }
@@ -231,12 +244,12 @@ struct ExposureControls: View {
             EmptyView()
         } else if layout == .horizontal {
             HStack(spacing: 10) {
-                ForEach(visible) { PropertyControl(model: model, property: $0) }
+                ForEach(visible) { PropertyControl(model: model, property: $0, activeDial: $activeDial) }
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Exposure").font(.headline)
-                ForEach(visible) { PropertyControl(model: model, property: $0) }
+                ForEach(visible) { PropertyControl(model: model, property: $0, activeDial: $activeDial) }
             }
         }
     }
@@ -245,22 +258,14 @@ struct ExposureControls: View {
 struct PropertyControl: View {
     var model: SessionModel
     var property: CameraProperty
+    @Binding var activeDial: CameraProperty?
 
     var body: some View {
         let state = model.properties[property] ?? PropertyState()
         let value = state.value.map(CCAPI.displayValue) ?? "--"
-        Menu {
-            ForEach(state.options, id: \.self) { option in
-                Button {
-                    Task { await model.set(property, to: option) }
-                } label: {
-                    if option == state.value {
-                        Label(CCAPI.displayValue(option), systemImage: "checkmark")
-                    } else {
-                        Text(CCAPI.displayValue(option))
-                    }
-                }
-            }
+        let isActive = activeDial == property
+        Button {
+            withAnimation(.snappy) { activeDial = isActive ? nil : property }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(property.title)
@@ -272,11 +277,13 @@ struct PropertyControl: View {
             .frame(minWidth: 64, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            .background(
+                isActive ? AnyShapeStyle(Color.accentColor.opacity(0.25)) : AnyShapeStyle(.quaternary),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .disabled(property.isReadOnly || state.options.isEmpty)
+        .disabled(property.isReadOnly || state.options.count < 2)
     }
 }
 

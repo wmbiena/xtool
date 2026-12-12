@@ -22,6 +22,9 @@ public final class CanonUSBCamera: RemoteCamera {
     private var files: [String: ICCameraFile] = [:]
     private var fileData: [String: Data] = [:]
     private var catalogComplete = false
+    private var commandBusy = false
+    private var commandWaiters: [CheckedContinuation<Void, Never>] = []
+    private var isShooting = false
 
     init(device: ICCameraDevice) {
         self.device = device
@@ -162,6 +165,8 @@ public final class CanonUSBCamera: RemoteCamera {
     // MARK: Shooting
 
     public func takePicture(autofocus: Bool) async throws {
+        isShooting = true
+        defer { isShooting = false }
         do {
             // libgphoto2's sequence for EOS DSLR and R bodies: half-press (returns once AF is done),
             // full press, then release in reverse order.
@@ -214,15 +219,19 @@ public final class CanonUSBCamera: RemoteCamera {
     // MARK: Live view
 
     public func startLiveView() async throws {
-        // 2 = output live view to the host.
-        try await setEOSProperty(PTP.EOSProperty.evfOutputDevice, 2)
+        // Bit 1 = the camera's own screen/EVF, bit 2 = the host. Use both, so the camera stays
+        // usable (and can shoot with its own shutter button) while the phone shows live view.
+        try await setEOSProperty(PTP.EOSProperty.evfOutputDevice, 3)
     }
 
     public func stopLiveView() async {
-        _ = try? await setEOSProperty(PTP.EOSProperty.evfOutputDevice, 0)
+        // Hand live view back to the camera alone.
+        _ = try? await setEOSProperty(PTP.EOSProperty.evfOutputDevice, 1)
     }
 
     public func liveViewFrame() async throws -> Data? {
+        // Don't compete with the shutter for the camera's attention.
+        guard !isShooting else { return nil }
         do {
             let data = try await send(PTP.Operation.eosGetViewFinderData, [0x0020_0000, 0, 0])
             return PTP.viewfinderJPEG(data)
@@ -267,8 +276,28 @@ public final class CanonUSBCamera: RemoteCamera {
 
     // MARK: PTP transport
 
+    /// One PTP transaction at a time: live view, event polling and the shutter all share the link,
+    /// and an EOS body ignores or rejects commands that overlap.
+    private func acquireLink() async {
+        if !commandBusy {
+            commandBusy = true
+            return
+        }
+        await withCheckedContinuation { commandWaiters.append($0) }
+    }
+
+    private func releaseLink() {
+        if commandWaiters.isEmpty {
+            commandBusy = false
+        } else {
+            commandWaiters.removeFirst().resume()
+        }
+    }
+
     @discardableResult
     private func send(_ code: UInt16, _ params: [UInt32] = [], outData: Data? = nil) async throws -> Data {
+        await acquireLink()
+        defer { releaseLink() }
         transactionID &+= 1
         let command = PTP.command(code: code, transactionID: transactionID, params: params)
         let (first, second): (Data, Data) = try await withCheckedThrowingContinuation { continuation in

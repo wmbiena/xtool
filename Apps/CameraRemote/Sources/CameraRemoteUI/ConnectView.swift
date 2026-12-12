@@ -169,5 +169,5 @@ struct ConnectView: View {
 
 /// Shown on the connect screen so it's easy to tell which build is installed.
 enum AppVersion {
-    static let label = "build 5 (USB shutter sequence)"
+    static let label = "build 6 (live view while shooting, dials)"
 }
